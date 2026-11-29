@@ -7,7 +7,7 @@ import { briefingMessages } from '../../server/aiPrompt.js'
 import { parseBriefingOutput } from '../../server/aiOutput.js'
 import { briefingId, getSavedBriefing, saveBriefing } from '../../server/briefingHistory.js'
 import { reserveAiRequest } from '../../server/rateLimit.js'
-import { callNemotron, nebiusModel } from '../../server/nebius.js'
+import { callOllama, ollamaModel } from '../../server/ollama.js'
 
 const inputSchema = z.object({
   businessId: z.string(),
@@ -22,19 +22,19 @@ export default apiHandler(async ({ uid, db, business, body }) => {
   const { period, language, requestId } = parsed.data
   const analysis = await readFinancialSummary(db, uid, business.id, period)
   const { observations, businessHealth } = detectObservations(analysis)
-  const model = nebiusModel()
-  const id = briefingId(analysis, language, model)
+  const model = ollamaModel()
+  const id = briefingId(analysis, language, model, 'Ollama')
   const cached = await getSavedBriefing(db, uid, business.id, id)
   if (cached) return { briefing: cached, cached: true }
 
   await reserveAiRequest(db, uid, 'briefing', requestId)
-  const raw = await callNemotron(briefingMessages(analysis, observations, language), 1100)
+  const raw = await callOllama(briefingMessages(analysis, observations, language), 1100, { format: 'json' })
   const narrative = parseBriefingOutput(raw, observations)
   const document = {
     period: analysis.period,
     language,
     model,
-    provider: 'Nebius Token Factory',
+    provider: 'Ollama',
     ...narrative,
     businessHealth,
     observations,

@@ -7,10 +7,11 @@ const sample = { exists: true, id: 'a'.repeat(64), data: () => ({
 }) }
 
 describe('business-scoped briefing history', () => {
-  it('keys cached briefings to data, language, period, and model', () => {
+  it('keys cached briefings to data, language, period, provider, and model', () => {
     expect(briefingId(analysis, 'en', 'nvidia/model')).not.toBe(briefingId(analysis, 'ms', 'nvidia/model'))
     expect(briefingId(analysis, 'en', 'nvidia/model')).not.toBe(briefingId(analysis, 'en', 'nvidia/other'))
     expect(briefingId(analysis, 'en', 'nvidia/model')).not.toBe(briefingId({ ...analysis, dataFingerprint: 'e'.repeat(64) }, 'en', 'nvidia/model'))
+    expect(briefingId(analysis, 'en', 'qwen2.5vl:3b', 'Ollama')).not.toBe(briefingId(analysis, 'en', 'qwen2.5vl:3b', 'Nebius Token Factory'))
   })
 
   it('writes only inside the verified user business path and serializes timestamps', async () => {

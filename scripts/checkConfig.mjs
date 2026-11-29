@@ -6,7 +6,6 @@ const required = [
   'VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID',
   'VITE_FIREBASE_STORAGE_BUCKET', 'VITE_FIREBASE_MESSAGING_SENDER_ID', 'VITE_FIREBASE_APP_ID',
   'FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY',
-  'NEBIUS_API_KEY',
 ]
 const missing = required.filter((name) => !values[name]?.trim())
 if (missing.length) {
@@ -34,7 +33,23 @@ try {
   process.exit(1)
 }
 
-console.log('Firebase web settings, Firebase Admin credentials, and Nebius settings are present and structurally valid.')
+const baseUrl = values.OLLAMA_BASE_URL || 'http://127.0.0.1:11434/'
+let ollamaUrl
+try { ollamaUrl = new URL(baseUrl) } catch { ollamaUrl = null }
+const localOllama = ollamaUrl && ['localhost', '127.0.0.1', '[::1]'].includes(ollamaUrl.hostname)
+if (!ollamaUrl || !localOllama || ollamaUrl.protocol !== 'http:' ||
+    ollamaUrl.pathname !== '/' || ollamaUrl.search || ollamaUrl.hash || ollamaUrl.username || ollamaUrl.password) {
+  console.error('OLLAMA_BASE_URL must be local loopback HTTP, with no path or credentials.')
+  process.exit(1)
+}
+try {
+  const { allowedWebOrigins } = await import('../server/localAiServer.js')
+  allowedWebOrigins(values.LOCAL_AI_ALLOWED_ORIGINS)
+} catch {
+  console.error('LOCAL_AI_ALLOWED_ORIGINS must contain exact HTTPS or local development origins.')
+  process.exit(1)
+}
+console.log('Firebase, local Ollama, and allowed web origins are structurally valid.')
 
 if (process.argv.includes('--online')) {
   for (const name of ['FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY']) {
@@ -64,18 +79,17 @@ if (process.argv.includes('--online')) {
 }
 
 if (process.argv.includes('--provider')) {
-  process.env.NEBIUS_API_KEY = values.NEBIUS_API_KEY
-  if (values.NEBIUS_MODEL) process.env.NEBIUS_MODEL = values.NEBIUS_MODEL
-  if (values.NEBIUS_BASE_URL) process.env.NEBIUS_BASE_URL = values.NEBIUS_BASE_URL
-  const { callNemotron } = await import('../server/nebius.js')
+  if (values.OLLAMA_MODEL) process.env.OLLAMA_MODEL = values.OLLAMA_MODEL
+  process.env.OLLAMA_BASE_URL = baseUrl
+  const { callOllama } = await import('../server/ollama.js')
   try {
-    await callNemotron([
+    await callOllama([
       { role: 'system', content: 'Reply with one short greeting.' },
       { role: 'user', content: 'Say hello.' },
     ], 40)
-    console.log('Nebius Nemotron: connected')
+    console.log('Ollama: connected')
   } catch (error) {
-    console.error(`Nebius Nemotron: connection failed (${error.code || 'provider error'})`)
+    console.error(`Ollama: connection failed (${error.code || 'provider error'})`)
     process.exitCode = 1
   }
 }

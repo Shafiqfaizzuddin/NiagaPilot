@@ -5,16 +5,18 @@ import { ApiError, sendError } from './errors.js'
 const businessIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
 const MAX_BODY_BYTES = 8192
 
-export function parsePostBody(request) {
+export function parsePostBody(request, maxBodyBytes = MAX_BODY_BYTES) {
   if (request.method !== 'POST') throw new ApiError(405, 'method_not_allowed', 'Use POST for this endpoint.')
   const headerLength = Number(request.headers['content-length'])
-  if (Number.isFinite(headerLength) && headerLength > MAX_BODY_BYTES) {
+  if (Number.isFinite(headerLength) && headerLength > maxBodyBytes) {
     throw new ApiError(413, 'payload_too_large', 'The request is too large.')
   }
   const body = request.body
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Buffer.byteLength(JSON.stringify(body)) > MAX_BODY_BYTES) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new ApiError(400, 'invalid_request', 'Send a small JSON object.')
+  }
+  if (Buffer.byteLength(JSON.stringify(body)) > maxBodyBytes) {
+    throw new ApiError(413, 'payload_too_large', 'The request is too large.')
   }
   return body
 }
@@ -40,7 +42,7 @@ export async function ownedBusiness(db, uid, candidateId) {
   return { ...snapshot.data(), id: snapshot.id }
 }
 
-export function apiHandler(action) {
+export function apiHandler(action, { maxBodyBytes = MAX_BODY_BYTES } = {}) {
   return async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
     response.setHeader('X-Content-Type-Options', 'nosniff')
@@ -50,7 +52,7 @@ export function apiHandler(action) {
         throw new ApiError(405, 'method_not_allowed', 'Use POST for this endpoint.')
       }
       const session = await authenticate(request)
-      const body = parsePostBody(request)
+      const body = parsePostBody(request, maxBodyBytes)
       const business = await ownedBusiness(session.db, session.uid, body.businessId)
       const result = await action({ ...session, business, body })
       return response.status(200).json(result)

@@ -1,6 +1,6 @@
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
 import { auth, db } from '../config/firebase'
-import { toExpenseFields } from '../validations/expenseSchema'
+import { toExpenseFields, toReceiptExpenseFields } from '../validations/expenseSchema'
 
 function currentUid() {
   const uid = auth?.currentUser?.uid
@@ -42,13 +42,14 @@ async function ownedExpense(businessId, expenseId) {
   return { reference, expense: fromSnapshot(snapshot) }
 }
 
-export async function createExpense(businessId, input) {
-  const fields = toExpenseFields(input)
+export async function createExpense(businessId, input, source = 'manual') {
+  if (!['manual', 'receipt'].includes(source)) throw new Error('Invalid expense source.')
+  const fields = source === 'receipt' ? toReceiptExpenseFields(input) : toExpenseFields(input)
   const uid = await ownedBusiness(businessId)
   const reference = await addDoc(expensesCollection(uid), {
     businessId,
     ...fields,
-    source: 'manual',
+    source,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   })
@@ -79,9 +80,9 @@ export async function getExpenseById(businessId, expenseId) {
 }
 
 export async function updateExpense(businessId, expenseId, input) {
-  const fields = toExpenseFields(input)
   const record = await ownedExpense(businessId, expenseId)
   if (!record) throw new Error('Expense not found. Refresh the page and try again.')
+  const fields = record.expense.source === 'receipt' ? toReceiptExpenseFields(input) : toExpenseFields(input)
   await updateDoc(record.reference, { ...fields, updatedAt: serverTimestamp() })
 }
 

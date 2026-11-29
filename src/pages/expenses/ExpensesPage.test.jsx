@@ -3,14 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
+import { StrictMode } from 'react'
 import { ExpensesPage } from './ExpensesPage'
 import { useBusiness } from '../../hooks/useBusiness'
 import { useExpenses } from '../../hooks/useExpenses'
 import { createExpense, deleteExpense, updateExpense } from '../../services/expenseService'
+import { extractReceipt, prepareReceiptModel } from '../../services/receiptExtractionService'
+import { getFinancialAnalysis } from '../../services/aiService'
+import { localDateString } from '../../utils/localDates'
 
 vi.mock('../../hooks/useBusiness', () => ({ useBusiness: vi.fn() }))
 vi.mock('../../hooks/useExpenses', () => ({ useExpenses: vi.fn() }))
 vi.mock('../../services/expenseService', () => ({ createExpense: vi.fn(), deleteExpense: vi.fn(), updateExpense: vi.fn() }))
+vi.mock('../../services/receiptExtractionService', () => ({
+  extractReceipt: vi.fn(),
+  prepareReceiptModel: vi.fn(),
+  validateReceiptImage: vi.fn(),
+}))
+vi.mock('../../services/aiService', () => ({ getFinancialAnalysis: vi.fn() }))
 vi.mock('recharts', () => ({ ResponsiveContainer: ({ children }) => <div>{children}</div>, PieChart: ({ children }) => <div>{children}</div>, Pie: ({ children }) => <div>{children}</div>, Cell: () => null, Tooltip: () => null }))
 
 const oil = { id: 'expense-1', businessId: 'business-1', description: 'Cooking Oil', category: 'Ingredients', amountCents: 2550, transactionDate: '2026-10-28', paymentMethod: 'Cash', merchant: 'Market A', notes: 'weekly stock' }
@@ -25,10 +35,145 @@ beforeEach(() => {
   vi.mocked(createExpense).mockResolvedValue('expense-new')
   vi.mocked(updateExpense).mockResolvedValue(undefined)
   vi.mocked(deleteExpense).mockResolvedValue(undefined)
+  vi.mocked(getFinancialAnalysis).mockResolvedValue({ observations: [] })
+  vi.mocked(prepareReceiptModel).mockResolvedValue('qwen3.5:4b-q4_K_M')
 })
 afterEach(cleanup)
 
 describe('expense tracker interactions', () => {
+  it('shows model loading failure and allows retry before scanning', async () => {
+    vi.mocked(prepareReceiptModel).mockRejectedValueOnce(new Error('Receipt model unavailable.')).mockResolvedValue('qwen3.5:4b-q4_K_M')
+    const user = userEvent.setup()
+    render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    const dialog = screen.getByRole('dialog')
+    await user.upload(within(dialog).getByLabelText('Choose image'), new File(['image'], 'receipt.jpg', { type: 'image/jpeg' }))
+    expect(await within(dialog).findByText('Receipt model unavailable.')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Scan receipt' }).disabled).toBe(true)
+    expect(extractReceipt).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Retry model loading' }))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Scan receipt' }).disabled).toBe(false))
+  })
+
+  it('reviews Subway item names, quantities, unit prices, and tax before saving', async () => {
+    vi.mocked(extractReceipt).mockResolvedValue({
+      fields: {
+        description: 'Tuna sub and fountain drink', merchant: 'Subway', transactionDate: '2017-09-18', totalAmount: '15.40',
+        items: [{ name: '6-inch Tuna Sub', quantity: '1', unitPrice: '12.60' }, { name: '16oz Fountain Drink', quantity: '1', unitPrice: '2.80' }],
+        taxAmount: '0.87', currency: 'MYR', possibleExpenseCategory: 'Other', paymentMethod: 'Cash',
+      },
+      executionSource: 'LOCAL_OLLAMA_SERVER', model: 'qwen2.5vl:3b',
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'subway.jpg', { type: 'image/jpeg' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
+    const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
+    expect(within(review).getAllByLabelText(/Item name/).map((field) => field.value)).toEqual(['6-inch Tuna Sub', '16oz Fountain Drink'])
+    expect(within(review).getAllByLabelText('Quantity').map((field) => field.value)).toEqual(['1', '1'])
+    expect(within(review).getAllByLabelText('Unit price (RM)').map((field) => field.value)).toEqual(['12.60', '2.80'])
+    expect(within(review).getByLabelText(/Tax shown on receipt/).value).toBe('0.87')
+    expect(within(review).getByLabelText(/Amount/).value).toBe('15.40')
+    expect(createExpense).not.toHaveBeenCalled()
+    await user.clear(within(review).getAllByLabelText(/Item name/)[1])
+    await user.type(within(review).getAllByLabelText(/Item name/)[1], '16 oz Fountain Drink')
+    await user.click(within(review).getByRole('button', { name: 'Save expense' }))
+    await waitFor(() => expect(createExpense).toHaveBeenCalledWith('business-1', expect.objectContaining({
+      amount: '15.40', taxAmount: '0.87', lineItems: [
+        { name: '6-inch Tuna Sub', quantity: '1', unitPrice: '12.60' },
+        { name: '16 oz Fountain Drink', quantity: '1', unitPrice: '2.80' },
+      ],
+    }), 'receipt'))
+  })
+
+  it('opens receipt review after extraction under React StrictMode', async () => {
+    vi.mocked(extractReceipt).mockResolvedValue({
+      fields: { description: 'Groceries', merchant: 'Market', transactionDate: '', totalAmount: '25.05', currency: 'MYR', possibleExpenseCategory: 'Ingredients', paymentMethod: '' },
+      executionSource: 'LOCAL_OLLAMA_SERVER', model: 'qwen2.5vl:3b',
+    })
+    const user = userEvent.setup()
+    render(<StrictMode><MemoryRouter><ExpensesPage /></MemoryRouter></StrictMode>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
+    const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
+    expect(within(review).getByLabelText(/Amount/).value).toBe('25.05')
+    expect(prepareReceiptModel).toHaveBeenCalledTimes(1)
+    expect(within(review).getByLabelText(/Transaction date/).value).toBe('')
+    expect(createExpense).not.toHaveBeenCalled()
+    await user.click(within(review).getByRole('button', { name: 'Save expense' }))
+    expect(await within(review).findByText('Choose a valid date.')).toBeTruthy()
+    expect(createExpense).not.toHaveBeenCalled()
+    await user.type(within(review).getByLabelText(/Transaction date/), '2026-11-29')
+    await user.click(within(review).getByRole('button', { name: 'Save expense' }))
+    await waitFor(() => expect(createExpense).toHaveBeenCalledWith('business-1', expect.objectContaining({ amount: '25.05', transactionDate: '2026-11-29' }), 'receipt'))
+    expect(await screen.findByText('Receipt expense saved.')).toBeTruthy()
+  })
+
+  it('reviews and edits a scanned receipt before saving', async () => {
+    const today = localDateString()
+    vi.mocked(extractReceipt).mockResolvedValue({
+      fields: { description: '', merchant: 'Market', transactionDate: today, totalAmount: '25.50', currency: 'MYR', possibleExpenseCategory: 'Ingredients', paymentMethod: '' },
+      executionSource: 'LOCAL_OLLAMA_SERVER', model: 'qwen2.5vl:3b',
+    })
+    const user = userEvent.setup()
+    const view = render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    const dialog = screen.getByRole('dialog')
+    await user.upload(within(dialog).getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Scan receipt' }))
+    const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
+    expect(within(review).getByText('Processed by: Local Ollama server · qwen2.5vl:3b')).toBeTruthy()
+    expect(within(review).getByLabelText(/Amount/).value).toBe('25.50')
+    expect(within(review).getAllByText('Missing or uncertain').length).toBeGreaterThan(0)
+    expect(createExpense).not.toHaveBeenCalled()
+    await user.type(within(review).getByLabelText(/Description/), 'Cooking oil')
+    await user.click(within(review).getByRole('button', { name: 'Save expense' }))
+    await waitFor(() => expect(createExpense).toHaveBeenCalledWith('business-1', expect.objectContaining({ description: 'Cooking oil', amount: '25.50' }), 'receipt'))
+    expenseState = { expenses: [{ id: 'expense-new', businessId: 'business-1', description: 'Cooking oil', merchant: 'Market', transactionDate: today, amountCents: 2550, category: 'Ingredients', paymentMethod: '', notes: '', source: 'receipt' }], loading: false, error: null }
+    view.rerender(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    const impact = await screen.findByRole('region', { name: 'Receipt spending impact' })
+    expect(within(impact).getAllByText('RM0.00 → RM25.50')).toHaveLength(2)
+    await waitFor(() => expect(getFinancialAnalysis).toHaveBeenCalledWith('business-1', 'this_month'))
+  })
+
+  it('pauses a matching receipt for duplicate review before saving', async () => {
+    expenseState.expenses = [{ ...oil, merchant: 'Market A', transactionDate: '2026-10-28', amountCents: 2550 }]
+    vi.mocked(extractReceipt).mockResolvedValue({
+      fields: { description: 'Cooking Oil', merchant: 'market a', transactionDate: '2026-10-28', totalAmount: '25.50', currency: 'MYR', possibleExpenseCategory: 'Ingredients', paymentMethod: 'Cash' },
+      executionSource: 'LOCAL_OLLAMA_SERVER', model: 'qwen2.5vl:3b',
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
+    const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
+    await user.click(within(review).getByRole('button', { name: 'Save expense' }))
+    expect(within(review).getByText('Possible duplicate expense')).toBeTruthy()
+    expect(createExpense).not.toHaveBeenCalled()
+    await user.click(within(review).getByRole('button', { name: 'Save anyway' }))
+    await waitFor(() => expect(createExpense).toHaveBeenCalledWith('business-1', expect.anything(), 'receipt'))
+  })
+
+  it('explains a rejected receipt write without closing review', async () => {
+    vi.mocked(extractReceipt).mockResolvedValue({
+      fields: { description: 'Groceries', merchant: 'Market', transactionDate: '2026-11-29', totalAmount: '25.05', currency: 'MYR', possibleExpenseCategory: 'Ingredients', paymentMethod: '' },
+      executionSource: 'LOCAL_OLLAMA_SERVER', model: 'qwen2.5vl:3b',
+    })
+    vi.mocked(createExpense).mockRejectedValue({ code: 'permission-denied' })
+    const user = userEvent.setup()
+    render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
+    const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
+    await user.click(within(review).getByRole('button', { name: 'Save expense' }))
+    expect(await within(review).findByText(/published rules allow receipt expenses/)).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Review scanned receipt' })).toBeTruthy()
+  })
+
   it('adds a valid expense and rejects an invalid amount', async () => {
     const user = userEvent.setup()
     render(<MemoryRouter><ExpensesPage /></MemoryRouter>)

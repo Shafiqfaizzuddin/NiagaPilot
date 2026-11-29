@@ -17,7 +17,7 @@ vi.mock('../../hooks/useSales', () => ({ useSales: vi.fn() }))
 vi.mock('recharts', () => ({ ResponsiveContainer: ({ children }) => <div>{children}</div>, BarChart: ({ children }) => <div>{children}</div>, Bar: () => null, CartesianGrid: () => null, XAxis: () => null, YAxis: () => null, PieChart: ({ children }) => <div>{children}</div>, Pie: ({ children }) => <div>{children}</div>, Cell: () => null, Tooltip: () => null }))
 
 const now = new Date()
-const currentDate = localDateString(new Date(now.getFullYear(), now.getMonth(), 15))
+const currentDate = localDateString(now)
 const previousDate = localDateString(new Date(now.getFullYear(), now.getMonth() - 1, 15))
 const ingredient = { id: 'a', businessId: 'business-1', description: 'Cooking Oil', category: 'Ingredients', amountCents: 2500, transactionDate: currentDate }
 const rent = { id: 'b', businessId: 'business-1', description: 'Shop Rent', category: 'Rent', amountCents: 5000, transactionDate: previousDate }
@@ -55,7 +55,7 @@ describe('live expense dashboard', () => {
     expect(screen.getByText('33.3%')).toBeTruthy()
     expect(screen.getByText('66.7%')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'View All Expenses' }).getAttribute('href')).toBe('/expenses')
-    expect(screen.getByText('No expenses recorded in this period.')).toBeTruthy()
+    expect(screen.getByRole('img', { name: /Daily expense trend/ })).toBeTruthy()
   })
 
   it('updates recorded revenue and cash-based surplus after sales snapshots', () => {

@@ -31,6 +31,22 @@ beforeEach(() => {
 })
 
 describe('user-owned expense service', () => {
+  it('marks reviewed receipt expenses without changing manual creation', async () => {
+    const details = { ...input, lineItems: [{ name: 'Cooking Oil', quantity: '2', unitPrice: '12.75' }], taxAmount: '0.50' }
+    await createExpense('business-1', details, 'receipt')
+    expect(firestore.addDoc).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ source: 'receipt', amountCents: 2550, taxAmountCents: 50, lineItems: [{ name: 'Cooking Oil', quantityThousandths: 2000, unitPriceCents: 1275 }] }))
+    for (const invalid of [
+      { ...input, amount: '25.555' },
+      { ...input, transactionDate: '2026-02-30' },
+      { ...input, category: 'Unknown' },
+    ]) await expect(createExpense('business-1', invalid, 'receipt')).rejects.toThrow()
+    expect(firestore.addDoc).toHaveBeenCalledTimes(1)
+  })
+  it('updates itemized details only on an existing receipt expense', async () => {
+    firestore.getDoc.mockImplementation(async (reference) => reference.path.includes('businesses') ? businessSnapshot : { exists: () => true, id: 'expense-1', data: () => ({ ...saved, source: 'receipt' }) })
+    await updateExpense('business-1', 'expense-1', { ...input, lineItems: [{ name: 'Cooking Oil', quantity: '1.5', unitPrice: '17.00' }], taxAmount: '0.00' })
+    expect(firestore.updateDoc).toHaveBeenCalledWith({ path: 'expense-1' }, expect.objectContaining({ taxAmountCents: 0, lineItems: [{ name: 'Cooking Oil', quantityThousandths: 1500, unitPriceCents: 1700 }] }))
+  })
   it('creates exact cents under the authenticated UID and verifies the business', async () => {
     await expect(createExpense('business-1', input)).resolves.toBe('expense-1')
     expect(firestore.doc).toHaveBeenCalledWith(db, 'users', 'owner-1', 'businesses', 'business-1')

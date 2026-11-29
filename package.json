@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "ai:local": "node scripts/aiLocal.mjs",
+    "ai:local:watch": "node --watch scripts/aiLocal.mjs",
     "dev:full": "node scripts/devFull.mjs",
     "build": "vite build",
     "lint": "eslint .",

@@ -4,6 +4,9 @@ import { ApiError } from './errors.js'
 const LIMITS = {
   test: { daily: 3, cooldownMs: 60_000 },
   briefing: { daily: 10, cooldownMs: 120_000 },
+  receipt: { daily: 20, cooldownMs: 10_000 },
+  receipt_warm: { daily: 30, cooldownMs: 1_000 },
+  explanation: { daily: 30, cooldownMs: 5_000 },
 }
 
 export async function reserveAiRequest(db, uid, kind, requestId, now = Date.now()) {

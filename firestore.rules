@@ -2,7 +2,8 @@ rules_version = '2';
 
 // Data model: users/{uid} stores uid, fullName, email, createdAt, updatedAt.
 // businesses/{businessId} stores name, category, description, location, currency, timestamps.
-// expenses/{expenseId} stores immutable businessId/source, transaction details, integer amountCents, timestamps.
+// expenses/{expenseId} stores immutable businessId/source, transaction details, integer cents,
+// optional receipt lineItems and taxAmountCents, and timestamps.
 // sales/{saleId} stores immutable businessId/source, description, integer amountCents, transaction date, payment details, timestamps.
 // businesses/{businessId}/aiBriefings/{briefingId} stores server-generated analysis and narrative.
 // AI briefings are read-only to clients; all other document validators below apply on create and update.
@@ -88,7 +89,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow update: if ownsDocument(userId)
         && validExpense()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['description', 'category', 'amountCents', 'transactionDate', 'paymentMethod', 'merchant', 'notes', 'updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['description', 'category', 'amountCents', 'transactionDate', 'paymentMethod', 'merchant', 'notes', 'lineItems', 'taxAmountCents', 'updatedAt'])
         && request.resource.data.businessId == resource.data.businessId
         && request.resource.data.source == resource.data.source
         && request.resource.data.createdAt == resource.data.createdAt
@@ -131,7 +132,7 @@ service cloud.firestore {
     }
 
     function validExpense() {
-      return request.resource.data.keys().hasOnly(['businessId', 'description', 'category', 'amountCents', 'transactionDate', 'paymentMethod', 'merchant', 'notes', 'source', 'createdAt', 'updatedAt'])
+      return request.resource.data.keys().hasOnly(['businessId', 'description', 'category', 'amountCents', 'transactionDate', 'paymentMethod', 'merchant', 'notes', 'lineItems', 'taxAmountCents', 'source', 'createdAt', 'updatedAt'])
         && request.resource.data.keys().hasAll(['businessId', 'description', 'category', 'amountCents', 'transactionDate', 'paymentMethod', 'merchant', 'notes', 'source', 'createdAt', 'updatedAt'])
         && request.resource.data.businessId is string
         && request.resource.data.businessId.matches('^[A-Za-z0-9_-]{1,128}$')
@@ -149,9 +150,58 @@ service cloud.firestore {
         && request.resource.data.merchant.size() <= 120
         && request.resource.data.notes is string
         && request.resource.data.notes.size() <= 500
-        && request.resource.data.source == 'manual'
+        && request.resource.data.source in ['manual', 'receipt']
         && request.resource.data.createdAt is timestamp
-        && request.resource.data.updatedAt is timestamp;
+        && request.resource.data.updatedAt is timestamp
+        && validReceiptDetails();
+    }
+
+    function validReceiptItem(item) {
+      return item is map
+        && item.keys().hasOnly(['name', 'quantityThousandths', 'unitPriceCents'])
+        && item.keys().hasAll(['name', 'quantityThousandths', 'unitPriceCents'])
+        && item.name is string
+        && item.name.trim().size() >= 1
+        && item.name.size() <= 120
+        && item.quantityThousandths is int
+        && item.quantityThousandths > 0
+        && item.quantityThousandths <= 9999999
+        && item.unitPriceCents is int
+        && item.unitPriceCents > 0
+        && item.unitPriceCents <= 99999999999;
+    }
+
+    function validReceiptItemAt(items, index) {
+      return items.size() <= index || validReceiptItem(items[index]);
+    }
+
+    function validReceiptDetails() {
+      let items = request.resource.data.get('lineItems', []);
+      let tax = request.resource.data.get('taxAmountCents', null);
+      return items is list
+        && items.size() <= 20
+        && (request.resource.data.source == 'receipt' || (items.size() == 0 && tax == null))
+        && (tax == null || (tax is int && tax >= 0 && tax <= request.resource.data.amountCents))
+        && validReceiptItemAt(items, 0)
+        && validReceiptItemAt(items, 1)
+        && validReceiptItemAt(items, 2)
+        && validReceiptItemAt(items, 3)
+        && validReceiptItemAt(items, 4)
+        && validReceiptItemAt(items, 5)
+        && validReceiptItemAt(items, 6)
+        && validReceiptItemAt(items, 7)
+        && validReceiptItemAt(items, 8)
+        && validReceiptItemAt(items, 9)
+        && validReceiptItemAt(items, 10)
+        && validReceiptItemAt(items, 11)
+        && validReceiptItemAt(items, 12)
+        && validReceiptItemAt(items, 13)
+        && validReceiptItemAt(items, 14)
+        && validReceiptItemAt(items, 15)
+        && validReceiptItemAt(items, 16)
+        && validReceiptItemAt(items, 17)
+        && validReceiptItemAt(items, 18)
+        && validReceiptItemAt(items, 19);
     }
 
     function validSale() {

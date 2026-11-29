@@ -1,20 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import testHandler from '../../api/ai/test.js'
-import briefingHandler from '../../api/ai/briefing.js'
-import analysisHandler from '../../api/ai/financial-analysis.js'
-import historyHandler from '../../api/ai/history.js'
+import testHandler from '../../local-api/ai/test.js'
+import briefingHandler from '../../local-api/ai/briefing.js'
+import analysisHandler from '../../local-api/ai/financial-analysis.js'
+import historyHandler from '../../local-api/ai/history.js'
 import { getAdminServices } from '../../server/admin.js'
 import { reserveAiRequest } from '../../server/rateLimit.js'
 import { readFinancialSummary } from '../../server/finance.js'
 import { detectObservations } from '../../server/insightRules.js'
-import { callNemotron } from '../../server/nebius.js'
+import { callOllama } from '../../server/ollama.js'
 import { briefingId, getSavedBriefing, listBriefings, saveBriefing } from '../../server/briefingHistory.js'
 
 vi.mock('../../server/admin.js', () => ({ getAdminServices: vi.fn() }))
 vi.mock('../../server/rateLimit.js', () => ({ reserveAiRequest: vi.fn() }))
 vi.mock('../../server/finance.js', () => ({ readFinancialSummary: vi.fn() }))
 vi.mock('../../server/insightRules.js', () => ({ detectObservations: vi.fn() }))
-vi.mock('../../server/nebius.js', () => ({ callNemotron: vi.fn(), nebiusModel: () => 'nvidia/nemotron-3-super-120b-a12b' }))
+vi.mock('../../server/ollama.js', () => ({ callOllama: vi.fn(), ollamaModel: () => 'qwen2.5vl:3b', ollamaExecutionSource: () => 'LOCAL_OLLAMA_SERVER' }))
 vi.mock('../../server/briefingHistory.js', () => ({
   briefingId: vi.fn(), getSavedBriefing: vi.fn(), listBriefings: vi.fn(), saveBriefing: vi.fn(),
 }))
@@ -59,12 +59,12 @@ beforeEach(() => {
 
 describe('protected AI endpoints', () => {
   it('returns a short authenticated connection test', async () => {
-    vi.mocked(callNemotron).mockResolvedValue('Hello from NiagaPilot.')
+    vi.mocked(callOllama).mockResolvedValue('Hello from NiagaPilot.')
     const res = response()
     await testHandler(request(base), res)
     expect(res.status).toHaveBeenCalledWith(200)
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      success: true, response: 'Hello from NiagaPilot.', model: 'nvidia/nemotron-3-super-120b-a12b',
+      success: true, response: 'Hello from NiagaPilot.', model: 'qwen2.5vl:3b',
     }))
     expect(reserveAiRequest).toHaveBeenCalledWith(expect.anything(), 'owner', 'test', base.requestId)
   })
@@ -77,7 +77,7 @@ describe('protected AI endpoints', () => {
     const invalid = response()
     await briefingHandler(request({ ...base, period: 'this_month', language: 'en' }), invalid)
     expect(invalid.status).toHaveBeenCalledWith(401)
-    expect(callNemotron).not.toHaveBeenCalled()
+    expect(callOllama).not.toHaveBeenCalled()
   })
 
   it('returns server-calculated analysis without invoking AI', async () => {
@@ -85,27 +85,27 @@ describe('protected AI endpoints', () => {
     await analysisHandler(request({ businessId: 'shop', period: 'this_month' }), res)
     expect(readFinancialSummary).toHaveBeenCalledWith(expect.anything(), 'owner', 'shop', 'this_month')
     expect(res.status).toHaveBeenCalledWith(200)
-    expect(callNemotron).not.toHaveBeenCalled()
+    expect(callOllama).not.toHaveBeenCalled()
   })
 
   it('saves a validated evidence-backed briefing and reuses an identical cached one', async () => {
-    vi.mocked(callNemotron).mockResolvedValue(modelOutput)
+    vi.mocked(callOllama).mockResolvedValue(modelOutput)
     const body = { ...base, period: 'this_month', language: 'ms' }
     const first = response()
     await briefingHandler(request(body), first)
     expect(first.status).toHaveBeenCalledWith(200)
     expect(saveBriefing).toHaveBeenCalledWith(expect.anything(), 'owner', 'shop', 'a'.repeat(64), expect.objectContaining({
-      language: 'ms', provider: 'Nebius Token Factory',
+      language: 'ms', provider: 'Ollama',
     }))
     vi.mocked(getSavedBriefing).mockResolvedValue({ id: 'a'.repeat(64), businessId: 'shop' })
     const second = response()
     await briefingHandler(request(body), second)
     expect(second.json).toHaveBeenCalledWith({ briefing: expect.anything(), cached: true })
-    expect(callNemotron).toHaveBeenCalledTimes(1)
+    expect(callOllama).toHaveBeenCalledTimes(1)
   })
 
   it('rejects unsupported model evidence and does not save malformed output', async () => {
-    vi.mocked(callNemotron).mockResolvedValue(modelOutput.replace('insufficient_data', 'invented'))
+    vi.mocked(callOllama).mockResolvedValue(modelOutput.replace('insufficient_data', 'invented'))
     const res = response()
     await briefingHandler(request({ ...base, period: 'this_month', language: 'en' }), res)
     expect(res.status).toHaveBeenCalledWith(502)
@@ -129,7 +129,7 @@ describe('protected AI endpoints', () => {
     const forged = response()
     await briefingHandler(request({ ...base, period: 'this_month', language: 'en', revenueCents: 999999 }), forged)
     expect(forged.status).toHaveBeenCalledWith(400)
-    expect(callNemotron).not.toHaveBeenCalled()
+    expect(callOllama).not.toHaveBeenCalled()
   })
 
   it('lists and reads history only after business ownership verification', async () => {

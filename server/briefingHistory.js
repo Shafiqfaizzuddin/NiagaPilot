@@ -6,9 +6,9 @@ const HISTORY_LIMIT = 10
 const idPattern = /^[a-f0-9]{64}$/
 const collectionPath = (uid, businessId) => `users/${uid}/businesses/${businessId}/aiBriefings`
 
-export function briefingId(analysis, language, model) {
+export function briefingId(analysis, language, model, provider = 'Ollama') {
   return createHash('sha256').update(JSON.stringify([
-    analysis.period.key, analysis.dataFingerprint, language, model,
+    analysis.period.key, analysis.dataFingerprint, language, provider, model,
   ])).digest('hex')
 }
 

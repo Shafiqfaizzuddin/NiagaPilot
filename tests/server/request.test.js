@@ -24,7 +24,7 @@ beforeEach(() => {
   })
 })
 
-describe('protected Vercel request', () => {
+describe('protected local AI request', () => {
   it('verifies the Firebase token and owned business before running the action', async () => {
     const action = vi.fn().mockResolvedValue({ ok: true })
     const res = response()
@@ -63,6 +63,9 @@ describe('protected Vercel request', () => {
     const tooLarge = response()
     await apiHandler(vi.fn())({ ...request(), headers: { ...request().headers, 'content-length': '9000' } }, tooLarge)
     expect(tooLarge.status).toHaveBeenCalledWith(413)
+    const oversizedBody = response()
+    await apiHandler(vi.fn())(request('Bearer valid-token', { businessId: 'owned-business', padding: 'x'.repeat(9000) }), oversizedBody)
+    expect(oversizedBody.status).toHaveBeenCalledWith(413)
     const wrongMethod = response()
     await apiHandler(vi.fn())({ ...request(), method: 'GET' }, wrongMethod)
     expect(wrongMethod.status).toHaveBeenCalledWith(405)

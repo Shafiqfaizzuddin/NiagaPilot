@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { AiPreview } from './AiPreview'
-import { getBriefingHistory } from '../../services/aiService'
+import { getBriefingHistory, isLocalAiConnected } from '../../services/aiService'
 
-vi.mock('../../services/aiService', () => ({ getBriefingHistory: vi.fn() }))
+vi.mock('../../services/aiService', () => ({ getBriefingHistory: vi.fn(), isLocalAiConnected: vi.fn() }))
 afterEach(cleanup)
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(isLocalAiConnected).mockReturnValue(true) })
 
 describe('dashboard AI preview', () => {
   it('shows an honest empty state without generating a briefing', async () => {
@@ -24,5 +24,12 @@ describe('dashboard AI preview', () => {
     }], nextCursor: null })
     render(<MemoryRouter><AiPreview businessId="shop" /></MemoryRouter>)
     expect(await screen.findByText('Review spending')).toBeTruthy()
+  })
+
+  it('does not contact the local service on a hosted dashboard before connection', () => {
+    vi.mocked(isLocalAiConnected).mockReturnValue(false)
+    render(<MemoryRouter><AiPreview businessId="shop" /></MemoryRouter>)
+    expect(screen.getByText(/Open AI Insights to connect/)).toBeTruthy()
+    expect(getBriefingHistory).not.toHaveBeenCalled()
   })
 })

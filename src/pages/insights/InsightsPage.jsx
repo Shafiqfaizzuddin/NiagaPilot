@@ -4,7 +4,7 @@ import { useBusiness } from '../../hooks/useBusiness'
 import { formatMYR } from '../../utils/money'
 import {
   generateBusinessBriefing, getBriefingHistory, getFinancialAnalysis,
-  getSavedBusinessBriefing, testNebiusConnection,
+  getSavedBusinessBriefing, testOllamaConnection, connectLocalAi, isLocalAiConnected,
 } from '../../services/aiService'
 
 const periods = [
@@ -36,6 +36,23 @@ function ObservationEvidence({ ids, observations }) {
 
 export function InsightsPage() {
   const { activeBusiness } = useBusiness()
+  const [connected, setConnected] = useState(isLocalAiConnected)
+  const [connecting, setConnecting] = useState(false)
+  const [connectionError, setConnectionError] = useState('')
+
+  async function connect() {
+    setConnecting(true); setConnectionError('')
+    try { await connectLocalAi(); setConnected(true) }
+    catch (cause) { setConnectionError(cause.message) }
+    finally { setConnecting(false) }
+  }
+
+  if (!connected) return <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <h2 className="text-2xl font-bold text-slate-900">Connect local AI</h2>
+    <p className="mt-3 text-sm text-slate-600">Start Ollama and <code>npm run ai:local</code> on this computer. Then connect this site to the local service. Your browser may ask for Loopback network access.</p>
+    {connectionError && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{connectionError}</p>}
+    <button type="button" onClick={connect} disabled={connecting} className="mt-5 min-h-11 rounded-xl bg-emerald-600 px-5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50">{connecting ? 'Connecting…' : 'Connect local AI'}</button>
+  </section>
   return <InsightsPageContent key={activeBusiness.id} activeBusiness={activeBusiness} />
 }
 
@@ -110,8 +127,8 @@ function InsightsPageContent({ activeBusiness }) {
     if (working) return
     setWorking('test'); setError('')
     try {
-      const result = await testNebiusConnection(businessId)
-      setIntroduction(`${result.response} · ${result.model} · ${result.durationMs} ms`)
+      const result = await testOllamaConnection(businessId)
+      setIntroduction(`${result.response} · ${result.model} · Local Ollama server · ${result.durationMs} ms`)
     } catch (cause) { setError(cause.message) }
     finally { setWorking('') }
   }

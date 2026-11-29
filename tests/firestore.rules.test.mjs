@@ -62,6 +62,38 @@ test('owner can create valid profile, business, and expense documents', async ()
   await assertSucceeds(setDoc(doc(carol, 'users/carol'), { ...profile('carol'), createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
   await assertSucceeds(setDoc(doc(carol, 'users/carol/businesses/shop'), { ...business, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
   await assertSucceeds(setDoc(doc(carol, 'users/carol/expenses/purchase'), { ...expense, businessId: 'shop', createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
+  await assertSucceeds(setDoc(doc(carol, 'users/carol/expenses/receipt'), { ...expense, businessId: 'shop', source: 'receipt', createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
+})
+
+test('receipt expenses require owner, valid fields, and immutable provenance', async () => {
+  const alice = owner('alice')
+  const receipt = { ...expense, source: 'receipt', createdAt: serverTimestamp(), updatedAt: serverTimestamp() }
+  await assertSucceeds(setDoc(doc(alice, 'users/alice/expenses/receipt-ok'), receipt))
+  await denied(setDoc(doc(alice, 'users/bob/expenses/receipt-cross-user'), receipt))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/receipt-bad-source'), { ...receipt, source: 'uploaded' }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/receipt-bad-date'), { ...receipt, transactionDate: '2026-02-30' }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/receipt-bad-category'), { ...receipt, category: 'Unknown' }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/receipt-bad-money'), { ...receipt, amountCents: 25.5 }))
+  await denied(updateDoc(doc(alice, 'users/alice/expenses/receipt-ok'), { businessId: 'another', updatedAt: serverTimestamp() }))
+  await denied(updateDoc(doc(alice, 'users/alice/expenses/receipt-ok'), { source: 'manual', updatedAt: serverTimestamp() }))
+})
+
+test('receipt item quantities, unit prices, and tax are owner-scoped and validated', async () => {
+  const alice = owner('alice')
+  const lineItems = [
+    { name: '6-inch Tuna Sub', quantityThousandths: 1000, unitPriceCents: 1260 },
+    { name: '16oz Fountain Drink', quantityThousandths: 1000, unitPriceCents: 280 },
+  ]
+  const itemized = { ...expense, description: 'Tuna sub and drink', amountCents: 1540, source: 'receipt', lineItems, taxAmountCents: 87, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }
+  await assertSucceeds(setDoc(doc(alice, 'users/alice/expenses/subway'), itemized))
+  await assertSucceeds(updateDoc(doc(alice, 'users/alice/expenses/subway'), { lineItems: [{ ...lineItems[0], quantityThousandths: 1500 }], taxAmountCents: 0, updatedAt: serverTimestamp() }))
+  await denied(setDoc(doc(alice, 'users/bob/expenses/subway'), itemized))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/manual-items'), { ...itemized, source: 'manual' }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/bad-quantity'), { ...itemized, lineItems: [{ ...lineItems[0], quantityThousandths: 0 }] }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/bad-price'), { ...itemized, lineItems: [{ ...lineItems[0], unitPriceCents: 12.6 }] }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/bad-tax'), { ...itemized, taxAmountCents: 1600 }))
+  await denied(setDoc(doc(alice, 'users/alice/expenses/too-many-items'), { ...itemized, lineItems: Array(21).fill(lineItems[0]) }))
+  await denied(updateDoc(doc(alice, 'users/alice/expenses/subway'), { lineItems: [{ ...lineItems[0], extra: 'unsafe' }], updatedAt: serverTimestamp() }))
 })
 
 test('owner can update editable data and delete an expense', async () => {

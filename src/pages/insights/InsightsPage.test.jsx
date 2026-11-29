@@ -5,13 +5,13 @@ import userEvent from '@testing-library/user-event'
 import { InsightsPage } from './InsightsPage'
 import {
   generateBusinessBriefing, getBriefingHistory, getFinancialAnalysis,
-  getSavedBusinessBriefing, testNebiusConnection,
+  getSavedBusinessBriefing, testOllamaConnection, connectLocalAi, isLocalAiConnected,
 } from '../../services/aiService'
 
 vi.mock('../../hooks/useBusiness', () => ({ useBusiness: () => ({ activeBusiness: { id: 'shop', name: 'Amina Market' } }) }))
 vi.mock('../../services/aiService', () => ({
   generateBusinessBriefing: vi.fn(), getBriefingHistory: vi.fn(), getFinancialAnalysis: vi.fn(),
-  getSavedBusinessBriefing: vi.fn(), testNebiusConnection: vi.fn(),
+  getSavedBusinessBriefing: vi.fn(), testOllamaConnection: vi.fn(), connectLocalAi: vi.fn(), isLocalAiConnected: vi.fn(),
 }))
 afterEach(cleanup)
 
@@ -41,16 +41,27 @@ const briefing = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(isLocalAiConnected).mockReturnValue(true)
   vi.mocked(getFinancialAnalysis).mockResolvedValue({
     analysis, observations: [], businessHealth: { state: 'insufficient_data', explanation: 'Sales unavailable', informal: true },
   })
   vi.mocked(getBriefingHistory).mockResolvedValue({ items: [], nextCursor: null })
   vi.mocked(generateBusinessBriefing).mockResolvedValue({ briefing, cached: false })
   vi.mocked(getSavedBusinessBriefing).mockResolvedValue({ briefing, stale: false })
-  vi.mocked(testNebiusConnection).mockResolvedValue({ response: 'Hello', model: briefing.model, durationMs: 20 })
+  vi.mocked(testOllamaConnection).mockResolvedValue({ response: 'Hello', model: briefing.model, executionSource: 'LOCAL_OLLAMA_SERVER', durationMs: 20 })
 })
 
 describe('AI Insights page', () => {
+  it('waits for a user action before connecting from a hosted page', async () => {
+    vi.mocked(isLocalAiConnected).mockReturnValue(false)
+    vi.mocked(connectLocalAi).mockResolvedValue()
+    const user = userEvent.setup()
+    render(<InsightsPage />)
+    expect(getFinancialAnalysis).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Connect local AI' }))
+    expect(await screen.findByRole('heading', { name: 'AI Business Insights' })).toBeTruthy()
+    expect(connectLocalAi).toHaveBeenCalledOnce()
+  })
   it('shows verified figures and generates a briefing only after a click', async () => {
     const user = userEvent.setup()
     render(<InsightsPage />)

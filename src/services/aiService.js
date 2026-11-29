@@ -1,6 +1,24 @@
 import { z } from 'zod'
 import { auth } from '../config/firebase'
 
+const LOCAL_AI_ORIGIN = 'http://127.0.0.1:8787'
+let localAiConnected = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname)
+
+export function isLocalAiConnected() { return localAiConnected }
+
+export async function connectLocalAi(signal) {
+  let response
+  try {
+    response = await fetch(`${LOCAL_AI_ORIGIN}/health`, { mode: 'cors', targetAddressSpace: 'loopback', signal })
+  } catch {
+    throw new Error('Could not reach the local AI service. Start npm run ai:local, allow Loopback network access for this site in your browser, and retry.')
+  }
+  const result = await response.json().catch(() => null)
+  if (!response.ok || result?.status !== 'local-service-running') throw new Error('The local AI service is unavailable or this website is not allowed. Check LOCAL_AI_ALLOWED_ORIGINS.')
+  localAiConnected = true
+  return result
+}
+
 const cents = z.string().regex(/^-?\d+$/)
 const period = z.object({
   key: z.enum(['last_7_days', 'this_month', 'last_month']),
@@ -30,7 +48,7 @@ const briefing = z.object({
   dataFingerprint: z.string(),
 })
 
-async function postAi(path, payload, withRequestId = false) {
+export async function postAi(path, payload, withRequestId = false, signal) {
   const user = auth?.currentUser
   if (!user) throw new Error('Sign in to use AI insights.')
   let token
@@ -39,21 +57,25 @@ async function postAi(path, payload, withRequestId = false) {
   }
   let response
   try {
-    response = await fetch(path, {
+    response = await fetch(`${LOCAL_AI_ORIGIN}${path}`, {
       method: 'POST',
+      mode: 'cors',
+      targetAddressSpace: 'loopback',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(withRequestId ? { ...payload, requestId: crypto.randomUUID() } : payload),
+      signal,
     })
   } catch {
-    throw new Error('Could not connect to the AI service. Check your connection and try again.')
+    if (signal?.aborted) throw new Error('Request cancelled.')
+    throw new Error('Could not reach the local AI service. Start npm run ai:local and allow Loopback network access for this site.')
   }
   if ((response.status === 200 || response.status === 404) && response.headers?.get('content-type')?.includes('text/html')) {
-    throw new Error('The AI API route was not found. Run npm run dev:full locally or check the Vercel Functions deployment.')
+    throw new Error('The local AI route was not found. Restart npm run ai:local with the current code.')
   }
   const result = await response.json().catch(() => null)
   if (!response.ok) {
     if (response.status === 401) throw new Error('Your session has expired. Sign in again.')
-    if (response.status === 404) throw new Error('The AI API route was not found. Run npm run dev:full locally or check the Vercel Functions deployment.')
+    if (response.status === 404) throw new Error('The local AI route was not found. Restart npm run ai:local with the current code.')
     if (result?.error?.code === 'server_not_configured' || result?.error?.code === 'server_invalid_config') {
       throw new Error(result.error.message)
     }
@@ -70,9 +92,10 @@ function validated(schema, value) {
   return result.data
 }
 
-export async function testNebiusConnection(businessId) {
+export async function testOllamaConnection(businessId) {
   return validated(z.object({
     success: z.literal(true), model: z.string(), response: z.string().min(1).max(500),
+    executionSource: z.literal('LOCAL_OLLAMA_SERVER'),
     durationMs: z.number().nonnegative(), businessId: z.literal(businessId),
   }), await postAi('/api/ai/test', { businessId }, true))
 }
