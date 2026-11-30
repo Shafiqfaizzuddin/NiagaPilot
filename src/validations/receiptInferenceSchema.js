@@ -31,11 +31,35 @@ export const receiptInferenceSchema = z.object({
   }
 })
 
+function normalizeInferredMoney(value) {
+  if (value == null) return ''
+  if (typeof value === 'number') {
+    const cents = Math.round(value * 100)
+    return Number.isFinite(value) && value >= 0 && value <= 999999999.99 &&
+      Math.abs(value * 100 - cents) < 0.000001 ? (cents / 100).toFixed(2) : value
+  }
+  if (typeof value === 'string') return value.trim().replace(/^(?:RM|MYR)\s*/i, '')
+  return value
+}
+
 export function parseReceiptInference(text) {
   let value
   try { value = JSON.parse(text) } catch { throw new Error('The model returned malformed JSON. Try again.') }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    value = {
+      ...value,
+      currency: value.currency === 'RM' ? 'MYR' : value.currency,
+      totalAmount: normalizeInferredMoney(value.totalAmount),
+      taxAmount: normalizeInferredMoney(value.taxAmount),
+      items: Array.isArray(value.items) ? value.items.map((item) => item && typeof item === 'object'
+        ? { ...item, unitPrice: normalizeInferredMoney(item.unitPrice) } : item) : value.items,
+    }
+  }
   const result = receiptInferenceSchema.safeParse(value)
-  if (!result.success) throw new Error('The model returned invalid receipt fields. Try again.')
+  if (!result.success) {
+    const paths = [...new Set(result.error.issues.map((issue) => issue.path.join('.') || 'response'))].slice(0, 5)
+    throw new Error(`The model returned invalid receipt fields (${paths.join(', ')}). Review the image and try again.`)
+  }
   return result.data
 }
 

@@ -2,15 +2,23 @@ import { createPrivateKey } from 'node:crypto'
 import { loadEnv } from 'vite'
 
 const values = loadEnv('development', process.cwd(), '')
+const hybridOnly = process.argv.includes('--hybrid')
 const required = [
   'VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID',
   'VITE_FIREBASE_STORAGE_BUCKET', 'VITE_FIREBASE_MESSAGING_SENDER_ID', 'VITE_FIREBASE_APP_ID',
-  'FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY',
+  ...(hybridOnly && values.VITE_APPCHECK_DEBUG !== 'true' && !values.APPCHECK_DEBUG_TOKEN?.trim()
+    ? ['VITE_RECAPTCHA_ENTERPRISE_SITE_KEY'] : []),
+  ...(hybridOnly ? [] : ['FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY']),
 ]
 const missing = required.filter((name) => !values[name]?.trim())
 if (missing.length) {
   console.error(`Missing environment variables: ${missing.join(', ')}`)
   process.exit(1)
+}
+
+if (hybridOnly) {
+  console.log('Firebase web and App Check settings are present. Check the App Check registration and Firebase AI Logic setup separately.')
+  process.exit(0)
 }
 
 if (values.FIREBASE_PROJECT_ID !== values.VITE_FIREBASE_PROJECT_ID) {

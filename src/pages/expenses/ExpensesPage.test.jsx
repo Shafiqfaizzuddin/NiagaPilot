@@ -9,6 +9,7 @@ import { useBusiness } from '../../hooks/useBusiness'
 import { useExpenses } from '../../hooks/useExpenses'
 import { createExpense, deleteExpense, updateExpense } from '../../services/expenseService'
 import { extractReceipt, prepareReceiptModel } from '../../services/receiptExtractionService'
+import { extractHybridReceipt } from '../../services/hybridReceiptService'
 import { getFinancialAnalysis } from '../../services/aiService'
 import { localDateString } from '../../utils/localDates'
 
@@ -20,6 +21,7 @@ vi.mock('../../services/receiptExtractionService', () => ({
   prepareReceiptModel: vi.fn(),
   validateReceiptImage: vi.fn(),
 }))
+vi.mock('../../services/hybridReceiptService', () => ({ extractHybridReceipt: vi.fn() }))
 vi.mock('../../services/aiService', () => ({ getFinancialAnalysis: vi.fn() }))
 vi.mock('recharts', () => ({ ResponsiveContainer: ({ children }) => <div>{children}</div>, PieChart: ({ children }) => <div>{children}</div>, Pie: ({ children }) => <div>{children}</div>, Cell: () => null, Tooltip: () => null }))
 
@@ -40,12 +42,44 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+async function openLocalScanner(user) {
+  await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+  await user.click(screen.getByLabelText('Local Ollama (same computer)'))
+}
+
 describe('expense tracker interactions', () => {
+  it('offers Firebase hybrid scanning with explicit cloud consent and opens review without saving', async () => {
+    vi.mocked(extractHybridReceipt).mockResolvedValue({
+      fields: {
+        description: 'Drink', merchant: 'Subway', transactionDate: '', totalAmount: '2.80',
+        items: [{ name: '16 oz Fountain Drink', quantity: '1', unitPrice: '2.80' }],
+        taxAmount: '', currency: 'MYR', possibleExpenseCategory: 'Other', paymentMethod: '',
+      },
+      executionSource: 'IN_CLOUD', model: 'gemini-3.5-flash-lite',
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    const capture = screen.getByRole('dialog', { name: 'Scan Receipt' })
+    const consent = within(capture).getByRole('checkbox', { name: /Allow Firebase cloud fallback/ })
+    expect(consent.checked).toBe(false)
+    expect(within(capture).getByLabelText('Firebase hybrid (Chrome on-device when available)').checked).toBe(true)
+    await user.upload(within(capture).getByLabelText('Choose image'), new File(['image'], 'subway.jpg', { type: 'image/jpeg' }))
+    await user.click(consent)
+    await user.click(within(capture).getByRole('button', { name: 'Scan receipt' }))
+    const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
+    expect(extractHybridReceipt).toHaveBeenCalledWith(expect.any(File), true, expect.any(Function), expect.any(AbortSignal))
+    expect(extractReceipt).not.toHaveBeenCalled()
+    expect(within(review).getByText('Processed by: Firebase AI Logic · IN_CLOUD · gemini-3.5-flash-lite')).toBeTruthy()
+    expect(within(review).getAllByLabelText(/Item name/)[0].value).toBe('16 oz Fountain Drink')
+    expect(createExpense).not.toHaveBeenCalled()
+  })
+
   it('shows model loading failure and allows retry before scanning', async () => {
     vi.mocked(prepareReceiptModel).mockRejectedValueOnce(new Error('Receipt model unavailable.')).mockResolvedValue('qwen3.5:4b-q4_K_M')
     const user = userEvent.setup()
     render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await openLocalScanner(user)
     const dialog = screen.getByRole('dialog')
     await user.upload(within(dialog).getByLabelText('Choose image'), new File(['image'], 'receipt.jpg', { type: 'image/jpeg' }))
     expect(await within(dialog).findByText('Receipt model unavailable.')).toBeTruthy()
@@ -66,7 +100,7 @@ describe('expense tracker interactions', () => {
     })
     const user = userEvent.setup()
     render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await openLocalScanner(user)
     await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'subway.jpg', { type: 'image/jpeg' }))
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
     const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
@@ -94,7 +128,7 @@ describe('expense tracker interactions', () => {
     })
     const user = userEvent.setup()
     render(<StrictMode><MemoryRouter><ExpensesPage /></MemoryRouter></StrictMode>)
-    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await openLocalScanner(user)
     await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
     const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
@@ -119,7 +153,7 @@ describe('expense tracker interactions', () => {
     })
     const user = userEvent.setup()
     const view = render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await openLocalScanner(user)
     const dialog = screen.getByRole('dialog')
     await user.upload(within(dialog).getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
     await user.click(within(dialog).getByRole('button', { name: 'Scan receipt' }))
@@ -146,7 +180,7 @@ describe('expense tracker interactions', () => {
     })
     const user = userEvent.setup()
     render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await openLocalScanner(user)
     await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
     const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
@@ -165,7 +199,7 @@ describe('expense tracker interactions', () => {
     vi.mocked(createExpense).mockRejectedValue({ code: 'permission-denied' })
     const user = userEvent.setup()
     render(<MemoryRouter><ExpensesPage /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'Scan receipt' }))
+    await openLocalScanner(user)
     await user.upload(screen.getByLabelText('Choose image'), new File(['image'], 'receipt.png', { type: 'image/png' }))
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Scan receipt' }))
     const review = await screen.findByRole('dialog', { name: 'Review scanned receipt' })
